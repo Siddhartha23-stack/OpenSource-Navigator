@@ -136,7 +136,7 @@ def test_detect_duplicates():
     assert duplicates[1] is False
 
 
-# New ranking tests
+# Ranking tests
 
 
 def test_issue_match_has_three_ranking_dimensions():
@@ -259,6 +259,7 @@ def test_no_skill_match_has_low_technical_relevance():
 
 def test_default_query_is_not_limited_to_a_programming_language():
     query = parse_issue_query()
+
     assert "is:open" in query
     assert "language:" not in query
 
@@ -266,12 +267,17 @@ def test_default_query_is_not_limited_to_a_programming_language():
 def test_unfamiliar_domain_issues_remain_rankable():
     issue = {
         "title": "Improve satellite image compression pipeline",
-        "body": "Implement a more efficient compression pipeline and add regression tests. " * 4,
+        "body": (
+            "Implement a more efficient compression pipeline and add "
+            "regression tests. " * 4
+        ),
         "labels": ["help wanted"],
         "html_url": "https://github.com/example/project/issues/42",
         "repository_url": "https://api.github.com/repos/example/project",
     }
+
     match = match_issue_to_skills(issue, PROFILE)
+
     assert match.technical_relevance == 0
     assert match.match_score > 0
     assert match.issue_quality > 0
@@ -283,5 +289,35 @@ def test_potential_new_technology_is_reported_as_a_clue():
         "body": "Add deployment manifests and test the configuration.",
         "labels": [],
     }
+
     match = match_issue_to_skills(issue, PROFILE)
+
     assert "Kubernetes" in match.learning_skills
+
+
+# Regression tests for corrected career relevance scoring
+
+
+def test_unmatched_interests_receive_zero_career_relevance():
+    issue = {
+        "title": "Improve Kubernetes deployment configuration",
+        "body": "Add support for deployment configuration and testing.",
+        "labels": [],
+    }
+
+    match = match_issue_to_skills(issue, PROFILE)
+
+    assert match.career_relevance == 0.0
+    assert match.match_score > 0.0
+
+
+def test_matching_interest_retains_high_career_relevance():
+    issue = {
+        "title": "Improve PCB layout in KiCad",
+        "body": "Fix the existing board layout.",
+        "labels": [],
+    }
+
+    match = match_issue_to_skills(issue, PROFILE)
+
+    assert match.career_relevance == 9.0
