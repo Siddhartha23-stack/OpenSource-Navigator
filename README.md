@@ -1,72 +1,67 @@
 # OpenSource Navigator
 
-OpenSource Navigator discovers open GitHub issues across **all domains and repository languages**. Your current skills and interests improve ranking, but they are not search filters: unfamiliar projects remain eligible so you can learn what is needed.
+OpenSource Navigator finds open GitHub issues, ranks them against your skills and interests, and emails a daily digest. GitHub Actions runs the job in the cloud, even when your laptop is off.
 
-## What it does
+## Daily email
 
-- Searches open issues in multiple categories (good first issue, help wanted, bug, enhancement, documentation, and a broad open-issue search).
-- Deduplicates overlapping search results.
-- Verifies shortlisted repositories and live issue state through GitHub before displaying or emailing recommendations. Invalid URLs, pull requests, closed issues, missing resources, and archived repositories are skipped.
-- Ranks issues using existing-skill relevance, interest alignment, contribution accessibility, and issue-description quality.
-- Identifies possible technologies mentioned in issue text. These are clues to investigate, not guaranteed requirements.
-- Produces a cautious suggested starting approach.
-- Can send one daily digest email instead of one email per issue.
-- Tracks issues included in a successfully sent digest in SQLite so they are not emailed again.
-- Defaults to dry-run mode. It never sends email or changes the database unless `--send-email` is supplied.
+The primary run starts at 9:00 AM IST (03:30 UTC). A backup runs at 10:30 AM IST (05:00 UTC) if no successful run was recorded that UTC day. GitHub may delay or miss scheduled runs.
 
-All scores and difficulty levels are heuristics. Always open the issue and confirm that it remains open, is not already claimed, and is within the maintainer's intended scope.
+The digest includes up to 15 new qualifying issues by default. Each entry includes the issue and repository links, description, estimated difficulty, ranking reasons, skills to investigate, and a suggested starting approach.
 
-## Setup (Windows CMD)
+When no new issues qualify, the email includes up to five verified learning suggestions. These can include lower-scoring or previously emailed issues. The email labels these suggestions. If no open issues can be verified, the email reports that no suggestions are available. API or SMTP failures can prevent delivery.
 
-```cmd
-cd /d "C:\Users\Admin\Desktop\OpenSource_Navigator_optimized"
-py -m pip install --upgrade pip
-py -m pip install -r requirements.txt
-copy .env.example .env
-```
+Skills and difficulty are estimates based on available text and repository metadata. Check the repository and maintainer comments before starting work.
 
-Edit `.env` and add a GitHub token if available. Configure SMTP only when ready to receive email. Never share or commit `.env`.
+## GitHub Actions setup
 
-## Run a safe search
+The workflow is in .github/workflows/daily-digest.yml on main. It checks out application code from development. Notification IDs and the last successful run date are saved to navigator-state. The workflow needs permission to write repository contents.
 
-```cmd
-py -m py_compile config.py modules\github_api.py modules\issue_finder.py modules\email_notifier.py automation\daily_search.py database\db.py database\models.py
-py -m pytest tests -v
-py -m automation.daily_search
-```
+Configure repository Actions secrets under Settings > Secrets and variables > Actions.
 
-The default run is DRY RUN: no email is sent and no contribution rows are written.
+| Secret | Value |
+| --- | --- |
+| SMTP_HOST | Your mail provider's SMTP host |
+| SMTP_PORT | Usually 587 for STARTTLS or 465 for SSL |
+| SMTP_USER | SMTP login and sender address |
+| SMTP_PASSWORD | SMTP password or provider-issued app password |
+| SMTP_RECIPIENT | Recipient email address |
 
-GitHub authentication is optional. A rejected token triggers a retry without authentication for public resources. Rate limits and service failures can interrupt verification. In that case the run stops without sending a digest. Live verification adds API requests and may take several minutes with the default request delay.
+Keep credentials in GitHub secrets or your private local .env file. Never commit them. The SMTP test email workflow can be run manually under Actions.
 
-## Send one digest
+Open Actions > Daily contribution digest > Run workflow for a manual run. Leave send_email unchecked for a dry run. Check it to send a digest and save notification history.
 
-After configuring SMTP and verifying the settings with your email provider:
+Scheduled workflows run on the default branch. GitHub may disable schedules in public repositories after 60 days without repository activity. Check the Actions page if mail stops. The backup uses the same GitHub scheduler and cannot run if the workflow is disabled. GitHub may also delay or drop runs under heavy load.
 
-```cmd
-py -m automation.daily_search --send-email
-```
+## How recommendations work
 
-This sends one digest to `SMTP_RECIPIENT` (or `SMTP_USER` if no recipient is supplied). Only issues in a successfully sent digest are recorded as discovered.
+Search covers multiple issue labels and a broad open-issue query across languages. The application deduplicates search results, ranks candidates, and checks repository identity and live issue state. It skips pull requests, archived repositories, invalid links and closed or missing issues.
 
-## Daily schedule (Windows Task Scheduler)
+The profile in automation/user_profile.py controls skill and interest ranking. Edit it to reflect your skills and learning interests. Unfamiliar technologies remain eligible.
 
-After a manual `--send-email` run succeeds, create a daily task:
-1. Open **Task Scheduler** and choose **Create Basic Task**.
-2. Name it `OpenSource Navigator Daily`.
-3. Trigger: **Daily**, start time **9:00 AM**.
-4. Action: **Start a program**.
-5. Program: `C:\Windows\System32\cmd.exe`
-6. Arguments: `/c ""C:\Users\Admin\Desktop\OpenSource_Navigator_optimized\run_daily_digest.bat""`
-7. Start in: `C:\Users\Admin\Desktop\OpenSource_Navigator_optimized`
+Successful email delivery is followed by saving notified IDs. The history branch stores IDs and a run date. A failure after sending but before saving history can cause a repeat. Learning suggestions may intentionally repeat.
 
-Confirm Windows uses India Standard Time. The batch file writes output to `logs\daily_search.log`. Keep the computer awake and connected to the internet; a local task cannot run while the computer is off or asleep.
+## Local development
 
-## Ranking and limitations
+From the repository directory in PowerShell
 
-- Search is not restricted by programming language or domain.
-- Existing skills/interests are ranking signals only.
-- The technology list is a limited vocabulary. It may miss unfamiliar tools or incorrectly identify incidental mentions.
-- No automated ranking can confirm that maintainers will accept a contribution.
-- The suggested approach is a starting checklist, not a repository-inspected implementation plan.
-- This version does not call an LLM or automatically clone repositories. It does not invent file paths or claim to have run project tests.
+~~~powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m pytest tests -v
+.\.venv\Scripts\python.exe -m automation.daily_search
+~~~
+
+Copy the example only if you do not already have a .env file. GitHub authentication is optional. Set GITHUB_TOKEN in your private .env file if needed. The default command is a dry run.
+
+To send a local digest after configuring SMTP
+
+~~~powershell
+.\.venv\Scripts\python.exe -m automation.daily_search --send-email
+~~~
+
+Local email runs use SQLite unless NAVIGATOR_SEEN_FILE is set. Local history is separate from the GitHub Actions history. The Windows batch file is an optional local runner. Daily cloud scheduling does not require it.
+
+## Limitations
+
+The tool uses heuristic ranking and a limited technology vocabulary. It cannot guarantee that an issue is unclaimed or that maintainers will accept a contribution. The suggested approach is a starting checklist. The tool does not clone repositories or submit pull requests.
