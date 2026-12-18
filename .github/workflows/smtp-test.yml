@@ -1,0 +1,35 @@
+name: SMTP test email
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send empty test email
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_RECIPIENT: ${{ secrets.SMTP_RECIPIENT }}
+        run: |
+          python - <<'PY'
+          import os, smtplib, ssl
+          from email.message import EmailMessage
+          msg = EmailMessage()
+          msg["Subject"] = "OpenSource Navigator test"
+          msg["From"] = os.environ["SMTP_USER"]
+          msg["To"] = os.environ["SMTP_RECIPIENT"]
+          port = int(os.environ["SMTP_PORT"])
+          ctx = ssl.create_default_context()
+          if port == 465:
+              with smtplib.SMTP_SSL(os.environ["SMTP_HOST"], port, timeout=30, context=ctx) as server:
+                  server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                  server.send_message(msg)
+          else:
+              with smtplib.SMTP(os.environ["SMTP_HOST"], port, timeout=30) as server:
+                  server.starttls(context=ctx)
+                  server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                  server.send_message(msg)
+          PY
