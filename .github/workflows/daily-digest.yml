@@ -68,7 +68,7 @@ jobs:
             python -m automation.daily_search
           fi
       - name: Save notification history
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.send_email)
         run: |
           cd .navigator-state
           date -u +%F > last-success-utc.txt
