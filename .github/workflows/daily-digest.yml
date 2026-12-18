@@ -3,6 +3,7 @@ name: Daily contribution digest
 on:
   schedule:
     - cron: '30 3 * * *'
+    - cron: '0 5 * * *'
   workflow_dispatch:
     inputs:
       send_email:
@@ -37,7 +38,18 @@ jobs:
           python-version: '3.13'
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+      - name: Check whether backup is needed
+        id: gate
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ "$SCHEDULE" = "0 5 * * *" ] && [ "$(cat .navigator-state/last-success-utc.txt 2>/dev/null || true)" = "$(date -u +%F)" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Run discovery
+        if: steps.gate.outputs.run == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NAVIGATOR_SEEN_FILE: ${{ github.workspace }}/.navigator-state/seen-ids.txt
@@ -56,14 +68,17 @@ jobs:
             python -m automation.daily_search
           fi
       - name: Save notification history
+        if: steps.gate.outputs.run == 'true'
         run: |
           cd .navigator-state
+          date -u +%F > last-success-utc.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add last-success-utc.txt
           if [ -f seen-ids.txt ]; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add seen-ids.txt
-            if ! git diff --cached --quiet; then
-              git commit -m 'Update notified issue IDs'
-              git push origin HEAD:navigator-state
-            fi
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update digest history and successful run date'
+            git push origin HEAD:navigator-state
           fi
