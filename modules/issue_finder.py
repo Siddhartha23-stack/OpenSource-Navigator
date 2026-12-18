@@ -361,6 +361,30 @@ def _extract_learning_skills(
     return found[:8]
 
 
+def suggested_skills(issue: Dict[str, Any]) -> List[str]:
+    """Suggest study topics from repository language and explicit issue text."""
+    text = " ".join([
+        str(issue.get("title") or ""), str(issue.get("body") or ""),
+        " ".join(_label_names(issue)),
+    ])
+    topics = []
+    language = issue.get("repository_language")
+    if language:
+        topics.append(str(language))
+    topics.extend(term for term in TECHNOLOGY_TERMS if _contains_term(text, term))
+    topics.extend(area for area, terms in DOMAIN_KEYWORDS.items()
+                  if any(_contains_term(text, term) for term in terms))
+    if any(_contains_term(text, term) for term in ("test", "tests", "testing")):
+        topics.append("Automated testing")
+    if any(_contains_term(text, term) for term in ("documentation", "docs", "readme")):
+        topics.append("Technical documentation")
+    unique = []
+    for topic in topics:
+        if topic.lower() not in {value.lower() for value in unique}:
+            unique.append(topic)
+    return unique[:8] or ["Repository setup and contribution workflow"]
+
+
 def _classify_level(
     issue: Dict[str, Any],
     difficulty: float,

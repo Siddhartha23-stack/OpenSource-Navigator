@@ -15,7 +15,7 @@ from modules.contribution_tracker import ContributionTracker
 from modules.seen_file_tracker import SeenFileTracker
 from modules.email_notifier import EmailNotifier
 from modules.github_api import GitHubAPIClient, GitHubAPIError
-from modules.issue_finder import rank_issues
+from modules.issue_finder import rank_issues, suggested_skills
 
 logging.basicConfig(
     level=logging.INFO,
@@ -63,8 +63,7 @@ def collect_issues(client: Any):
                 break
 
     ranked = sorted(
-        (item for item in collected.values()
-         if item.match_score >= MIN_RECOMMENDATION_SCORE),
+        collected.values(),
         key=lambda item: (
             -item.match_score, -item.technical_relevance,
             item.difficulty if item.difficulty is not None else 5,
@@ -74,16 +73,24 @@ def collect_issues(client: Any):
     return ranked
 
 
-def verify_matches(client, matches, limit):
+def verify_matches(client, matches, limit, min_score=None):
     """Verify shortlisted issues against live GitHub data before presenting them."""
     repositories = {}
+    if min_score is None:
+        min_score = MIN_RECOMMENDATION_SCORE
     verified = []
     for match in matches:
         live = client.verify_issue(match.issue, repositories)
         if live is None:
             continue
         refreshed = rank_issues([live], MY_SKILLS)
-        if refreshed and refreshed[0].match_score >= MIN_RECOMMENDATION_SCORE:
+        if refreshed and refreshed[0].match_score >= min_score:
+            repo_url = live.get("repository_url") or ""
+            parts = repo_url.rstrip("/").split("/")
+            if len(parts) >= 2:
+                metadata = repositories.get((parts[-2].lower(), parts[-1].lower()))
+                if isinstance(metadata, dict):
+                    refreshed[0].issue = dict(live, repository_language=metadata.get("language"))
             verified.append(refreshed[0])
         if len(verified) >= limit:
             break
@@ -135,6 +142,7 @@ def build_email_data(match):
         "level": match.level,
         "matching_languages": match.matching_languages,
         "learning_skills": match.learning_skills,
+        "suggested_skills": suggested_skills(data),
         "reasons": match.reasons,
     }
 
@@ -197,10 +205,7 @@ def main(argv=None) -> int:
         print(f"\nSearch failed: {exc}")
         return 1
 
-    print(f"\nQualified opportunities found: {len(matches)}")
-    if not matches:
-        print("No opportunities met the current quality threshold.")
-        return 0
+    print(f"\nDiscovered opportunities: {len(matches)}")
 
     tracker = None
     if args.send_email:
@@ -215,13 +220,16 @@ def main(argv=None) -> int:
     else:
         new_matches = matches
 
-    if not new_matches:
-        print("All discovered issues are already in your contribution tracker.")
-        return 0
-
+    qualified = [m for m in new_matches if m.match_score >= MIN_RECOMMENDATION_SCORE]
+    learning_mode = False
     try:
         with GitHubAPIClient(token=GITHUB_TOKEN) as client:
-            selected = verify_matches(client, new_matches, limit)
+            selected = verify_matches(client, qualified, limit)
+            if not selected:
+                learning_mode = True
+                unseen_ids = {m.issue["id"] for m in new_matches}
+                alternatives = sorted(matches, key=lambda m: m.issue["id"] not in unseen_ids)
+                selected = verify_matches(client, alternatives, min(limit, 5), min_score=0)
     except GitHubAPIError as exc:
         logging.error("Verification failed: %s", exc)
         return 1
@@ -231,6 +239,8 @@ def main(argv=None) -> int:
         return 1
     if not selected:
         print("No live, open issues passed verification.")
+        if args.send_email:
+            return 0 if EmailNotifier.notify_digest([], learning_mode=True) else 1
         return 0
     for index, match in enumerate(selected, start=1):
         print_match(match, index)
@@ -241,7 +251,10 @@ def main(argv=None) -> int:
         return 0
 
     digest = [build_email_data(match) for match in selected]
-    if not EmailNotifier.notify_digest(digest):
+    if learning_mode:
+        for item in digest:
+            item["learning_mode"] = True
+    if not EmailNotifier.notify_digest(digest, learning_mode=learning_mode):
         print("\nEmail delivery failed. These issues were not marked as notified.")
         return 1
 

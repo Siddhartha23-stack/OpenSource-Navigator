@@ -40,4 +40,22 @@ def test_dry_run_and_digest_repeat(monkeypatch, tmp_path):
     assert daily.main(["--send-email"]) == 0
     assert tracker.get_status(item["id"]).status == "discovered"
     assert daily.main(["--send-email"]) == 0
-    assert send.call_count == 2
+    assert send.call_count == 3
+    args, kwargs = send.call_args
+    assert kwargs["learning_mode"] is True
+    assert args[0][0]["learning_mode"] is True
+    assert "Python" in args[0][0]["suggested_skills"]
+    assert tracker.get_status(item["id"]).status == "discovered"
+
+
+def test_no_verified_issues_sends_status(monkeypatch, tmp_path):
+    api = MagicMock()
+    api.__enter__.return_value = api
+    monkeypatch.setattr(daily, "GitHubAPIClient", lambda **kwargs: api)
+    monkeypatch.setattr(daily, "collect_issues", lambda client: [])
+    monkeypatch.setattr(daily, "DATABASE_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setattr(daily.EmailNotifier, "is_configured", lambda: True)
+    send = MagicMock(return_value=True)
+    monkeypatch.setattr(daily.EmailNotifier, "notify_digest", send)
+    assert daily.main(["--send-email"]) == 0
+    send.assert_called_once_with([], learning_mode=True)

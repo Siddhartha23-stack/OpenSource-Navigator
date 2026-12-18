@@ -64,6 +64,7 @@ class EmailNotifier:
         reasons = item.get("reasons") or []
         return "\n".join([
             f"{index}. {title}",
+            f"Suggestion type: {'Learning opportunity, possibly previously sent' if item.get('learning_mode') else 'New recommendation'}",
             f"Repository: {repo}",
             f"Repository link: {repo_url or 'See issue link'}",
             f"Issue link: {url}",
@@ -77,6 +78,8 @@ class EmailNotifier:
             f"Overall ranking: {item.get('match_score', 'n/a')}/10 (heuristic)",
             f"Existing skills detected: {', '.join(matching) if matching else 'No direct match detected'}",
             f"Potential new technologies to investigate: {', '.join(skills) if skills else 'Not confidently identified from issue text'}",
+            "Skills to study: " + ", ".join(item.get("suggested_skills") or skills or ["Repository setup and contribution workflow"]),
+            "Skill suggestions are estimates. Check the issue and repository for the actual requirements.",
             "Why it appeared: " + ("; ".join(reasons[:4]) if reasons else "General open-issue discovery"),
             "",
             "Issue description:",
@@ -87,8 +90,8 @@ class EmailNotifier:
         ])
 
     @staticmethod
-    def notify_digest(issues: List[Dict[str, Any]]) -> bool:
-        if not issues:
+    def notify_digest(issues: List[Dict[str, Any]], learning_mode: bool = False) -> bool:
+        if not issues and not learning_mode:
             logger.info("No new opportunities; no email sent.")
             return True
         if not EmailNotifier.is_configured():
@@ -107,12 +110,14 @@ class EmailNotifier:
             return False
 
         msg = EmailMessage()
-        msg["Subject"] = f"OpenSource Navigator: {len(issues)} new opportunities"
+        msg["Subject"] = (f"OpenSource Navigator: {len(issues)} learning suggestions"
+                          if learning_mode else f"OpenSource Navigator: {len(issues)} new opportunities")
         msg["From"] = sender
         msg["To"] = recipient
         sections = [
             "OPEN SOURCE NAVIGATOR — DAILY OPPORTUNITY DIGEST",
-            f"New opportunities in this report: {len(issues)}",
+            (f"No new qualifying issues found. Learning suggestions: {len(issues)}. Some may have been sent before."
+             if learning_mode else f"New opportunities in this report: {len(issues)}"),
             "",
             "Ranking is heuristic. Open each issue to verify it is still open, unclaimed, in scope, and suitable before starting.",
             "",
