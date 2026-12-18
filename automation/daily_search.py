@@ -1,6 +1,7 @@
 """Discover open issues across all domains and optionally email one daily digest."""
 import argparse
 import logging
+import os
 import sys
 from typing import Any, Dict
 
@@ -11,6 +12,7 @@ from config import (
 from automation.user_profile import MY_SKILLS
 from database.models import Issue
 from modules.contribution_tracker import ContributionTracker
+from modules.seen_file_tracker import SeenFileTracker
 from modules.email_notifier import EmailNotifier
 from modules.github_api import GitHubAPIClient, GitHubAPIError
 from modules.issue_finder import rank_issues
@@ -200,9 +202,13 @@ def main(argv=None) -> int:
         print("No opportunities met the current quality threshold.")
         return 0
 
-    tracker = ContributionTracker(USER_ID, DATABASE_PATH) if args.send_email else None
+    tracker = None
+    if args.send_email:
+        seen_file = os.getenv("NAVIGATOR_SEEN_FILE")
+        tracker = (SeenFileTracker(seen_file) if seen_file
+                   else ContributionTracker(USER_ID, DATABASE_PATH))
     new_matches = []
-    if tracker:
+    if tracker is not None:
         for match in matches:
             if tracker.get_status(int(match.issue["id"])) is None:
                 new_matches.append(match)
