@@ -38,7 +38,7 @@ class EmailNotifier:
         else:
             first = "Translate the issue description into a small, testable problem statement."
 
-        return "\\n".join([
+        return "\n".join([
             "1. " + first,
             "2. Read the repository README and CONTRIBUTING guide (if present); check issue comments for maintainer clarifications.",
             "3. Search the repository for the component, function, or terminology named in the issue. Do not assume file paths before inspecting the code.",
@@ -57,12 +57,12 @@ class EmailNotifier:
         repo_url = item.get("repository_html_url") or ""
         body = (item.get("body") or "").strip()
         if len(body) > 1800:
-            body = body[:1800].rstrip() + "\\n[Issue description truncated; open the issue for the full text.]"
+            body = body[:1800].rstrip() + "\n[Issue description truncated; open the issue for the full text.]"
         labels = EmailNotifier._labels(item)
         skills = item.get("learning_skills") or []
         matching = item.get("matching_languages") or []
         reasons = item.get("reasons") or []
-        return "\\n".join([
+        return "\n".join([
             f"{index}. {title}",
             f"Repository: {repo}",
             f"Repository link: {repo_url or 'See issue link'}",
@@ -97,10 +97,14 @@ class EmailNotifier:
 
         host = os.getenv("SMTP_HOST", "").strip()
         sender = os.getenv("SMTP_USER", "").strip()
-        recipient = os.getenv("SMTP_RECIPIENT", sender).strip()
+        recipient = os.getenv("SMTP_RECIPIENT", "").strip() or sender
         password = os.getenv("SMTP_PASSWORD", "")
         use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() in ("1", "true", "yes")
         use_tls = os.getenv("SMTP_USE_TLS", "true").lower() in ("1", "true", "yes")
+
+        if not use_ssl and not use_tls and os.getenv("SMTP_PORT") != "465":
+            logger.error("SMTP requires TLS or SSL; digest was not sent.")
+            return False
 
         msg = EmailMessage()
         msg["Subject"] = f"OpenSource Navigator: {len(issues)} new opportunities"
@@ -122,7 +126,7 @@ class EmailNotifier:
             "Reminder: unfamiliar technologies are not an exclusion. Use the learning-skills clues as a starting point, not as a definitive requirements list.",
             "— OpenSource Navigator",
         ])
-        msg.set_content("\\n".join(sections))
+        msg.set_content("\n".join(sections))
 
         try:
             port = int(os.getenv("SMTP_PORT", "587"))

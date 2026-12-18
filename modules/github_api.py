@@ -1,5 +1,7 @@
 """GitHub REST API client with serial requests and bounded backoff."""
 import time
+import re
+from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -12,6 +14,10 @@ from config import (
 
 class GitHubAPIError(RuntimeError):
     """Raised for GitHub API failures that the caller cannot recover from."""
+
+
+class GitHubNotFoundError(GitHubAPIError):
+    """The requested resource is unavailable or does not exist."""
 
 
 class GitHubAPIClient:
@@ -133,6 +139,7 @@ class GitHubAPIClient:
         self._check_rate_limit()
         rate_retries = 0
         server_retries = 0
+        auth_fallback = False
 
         while True:
             self._pace_request()
@@ -152,6 +159,14 @@ class GitHubAPIClient:
                 raise GitHubAPIError(f"GitHub request failed: {exc}") from exc
 
             self._handle_rate_limit(response)
+
+            if response.status_code == 401 and self.token and not auth_fallback:
+                # Public discovery can continue if the configured token is invalid.
+                self.session.headers.pop("Authorization", None)
+                self.token = None
+                auth_fallback = True
+                print("GitHub rejected the token; retrying without authentication.")
+                continue
 
             if self._is_rate_limit_error(response):
                 if rate_retries >= self.MAX_RATE_LIMIT_RETRIES:
@@ -182,7 +197,8 @@ class GitHubAPIClient:
                 continue
 
             if response.status_code >= 400:
-                raise GitHubAPIError(
+                error = GitHubNotFoundError if response.status_code == 404 else GitHubAPIError
+                raise error(
                     f"GitHub API error {response.status_code}: "
                     f"{self._response_message(response)}"
                 )
@@ -223,3 +239,61 @@ class GitHubAPIClient:
             "GET", f"{GITHUB_API_BASE}/repos/{owner}/{repo}"
         )
         return response.json()
+
+    def verify_issue(self, issue: Dict[str, Any], repositories=None):
+        """Return a live open issue, or None for invalid/unavailable resources.
+
+        repositories is a per-run cache keyed by lowercase owner and name.
+        Transport and rate-limit failures propagate to the caller.
+        """
+        if not isinstance(issue, dict) or "pull_request" in issue:
+            return None
+        url = issue.get("html_url")
+        if not isinstance(url, str):
+            return None
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            return None
+        if (parsed.scheme != "https" or parsed.netloc.lower() != "github.com"
+                or parsed.query or parsed.fragment):
+            return None
+        match = re.fullmatch(
+            r"/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)/?",
+            parsed.path,
+        )
+        if not match:
+            return None
+        owner, repo, number = match.groups()
+        if repo in (".", "..") or issue.get("number") != int(number):
+            return None
+        repository_url = issue.get("repository_url")
+        if repository_url is not None and (
+            not isinstance(repository_url, str)
+            or repository_url.rstrip("/").lower()
+            != f"{GITHUB_API_BASE}/repos/{owner}/{repo}".lower()
+        ):
+            return None
+        cache = repositories if repositories is not None else {}
+        key = (owner.lower(), repo.lower())
+        try:
+            if key not in cache:
+                try:
+                    cache[key] = self.get_repo(owner, repo)
+                except GitHubNotFoundError:
+                    cache[key] = None
+            metadata = cache[key]
+            if (not isinstance(metadata, dict) or metadata.get("archived")
+                    or str(metadata.get("full_name", "")).lower() != "/".join(key)):
+                return None
+            live = self.get_issue(owner, repo, int(number))
+        except GitHubNotFoundError:
+            return None
+        if (not isinstance(live, dict) or live.get("id") != issue.get("id")
+                or not isinstance(live.get("id"), int)
+                or live.get("number") != int(number)
+                or live.get("state") != "open" or "pull_request" in live
+                or str(live.get("html_url", "")).rstrip("/").lower()
+                != url.rstrip("/").lower()):
+            return None
+        return live

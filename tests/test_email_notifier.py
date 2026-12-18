@@ -65,3 +65,36 @@ def test_digest_sends_one_message_for_multiple_issues(monkeypatch):
 
 def test_empty_digest_does_not_send(monkeypatch):
     assert EmailNotifier.notify_digest([]) is True
+
+
+def test_digest_requires_encrypted_transport(monkeypatch):
+    import smtplib
+    from unittest.mock import Mock
+
+    for key, value in {
+        "SMTP_HOST": "smtp.example.test", "SMTP_PORT": "587",
+        "SMTP_USER": "sender@example.test", "SMTP_PASSWORD": "test-only",
+        "SMTP_USE_SSL": "false", "SMTP_USE_TLS": "false",
+    }.items():
+        monkeypatch.setenv(key, value)
+    smtp = Mock()
+    monkeypatch.setattr(smtplib, "SMTP", smtp)
+    assert EmailNotifier.notify_digest([{"title": "Example"}]) is False
+    smtp.assert_not_called()
+
+
+def test_digest_contains_real_line_breaks(monkeypatch):
+    import smtplib
+    from unittest.mock import MagicMock
+
+    for key, value in {
+        "SMTP_HOST": "smtp.example.test", "SMTP_PORT": "587",
+        "SMTP_USER": "sender@example.test", "SMTP_PASSWORD": "test-only",
+        "SMTP_USE_SSL": "false", "SMTP_USE_TLS": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    smtp = MagicMock()
+    monkeypatch.setattr(smtplib, "SMTP", smtp)
+    assert EmailNotifier.notify_digest([{"title": "Example"}])
+    message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+    assert "\nRepository:" in message.get_content()

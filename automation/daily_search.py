@@ -12,7 +12,7 @@ from automation.user_profile import MY_SKILLS
 from database.models import Issue
 from modules.contribution_tracker import ContributionTracker
 from modules.email_notifier import EmailNotifier
-from modules.github_api import GitHubAPIClient
+from modules.github_api import GitHubAPIClient, GitHubAPIError
 from modules.issue_finder import rank_issues
 
 logging.basicConfig(
@@ -37,7 +37,7 @@ def collect_issues(client: Any):
     requests_made = 0
 
     for query in SEARCH_QUERIES:
-        print(f"\\nSearching GitHub: {query}")
+        print(f"\nSearching GitHub: {query}")
         for page in range(1, MAX_SEARCH_PAGES + 1):
             response = client.search_issues(
                 query=query, page=page, per_page=DEFAULT_PER_PAGE,
@@ -68,8 +68,24 @@ def collect_issues(client: Any):
             item.difficulty if item.difficulty is not None else 5,
         ),
     )
-    print(f"\\nGitHub search requests made: {requests_made}")
+    print(f"\nGitHub search requests made: {requests_made}")
     return ranked
+
+
+def verify_matches(client, matches, limit):
+    """Verify shortlisted issues against live GitHub data before presenting them."""
+    repositories = {}
+    verified = []
+    for match in matches:
+        live = client.verify_issue(match.issue, repositories)
+        if live is None:
+            continue
+        refreshed = rank_issues([live], MY_SKILLS)
+        if refreshed and refreshed[0].match_score >= MIN_RECOMMENDATION_SCORE:
+            verified.append(refreshed[0])
+        if len(verified) >= limit:
+            break
+    return verified
 
 
 def _repository_details(data: Dict[str, Any]):
@@ -124,7 +140,7 @@ def build_email_data(match):
 def print_match(match, index: int) -> None:
     data = match.issue
     owner, repo, _ = _repository_details(data)
-    print("\\n" + "-" * 76)
+    print("\n" + "-" * 76)
     print(f"{index}. {data.get('title', 'Untitled issue')}")
     print(f"Repository: {owner}/{repo}")
     print(f"Overall score: {match.match_score}/10")
@@ -171,12 +187,15 @@ def main(argv=None) -> int:
     try:
         with GitHubAPIClient(token=GITHUB_TOKEN) as client:
             matches = collect_issues(client)
+    except GitHubAPIError as exc:
+        logging.error("Discovery failed: %s", exc)
+        return 1
     except Exception as exc:
         logging.exception("Discovery failed; no email will be sent.")
-        print(f"\\nSearch failed: {exc}")
+        print(f"\nSearch failed: {exc}")
         return 1
 
-    print(f"\\nQualified opportunities found: {len(matches)}")
+    print(f"\nQualified opportunities found: {len(matches)}")
     if not matches:
         print("No opportunities met the current quality threshold.")
         return 0
@@ -194,25 +213,37 @@ def main(argv=None) -> int:
         print("All discovered issues are already in your contribution tracker.")
         return 0
 
-    selected = new_matches[:limit]
+    try:
+        with GitHubAPIClient(token=GITHUB_TOKEN) as client:
+            selected = verify_matches(client, new_matches, limit)
+    except GitHubAPIError as exc:
+        logging.error("Verification failed: %s", exc)
+        return 1
+    except Exception as exc:
+        logging.exception("Verification failed; no email will be sent.")
+        print(f"Verification failed: {exc}")
+        return 1
+    if not selected:
+        print("No live, open issues passed verification.")
+        return 0
     for index, match in enumerate(selected, start=1):
         print_match(match, index)
 
     if not args.send_email:
-        print("\\nDRY RUN: no email sent and no database records changed.")
+        print("\nDRY RUN: no email sent and no database records changed.")
         print("Use --send-email only after configuring and testing SMTP.")
         return 0
 
     digest = [build_email_data(match) for match in selected]
     if not EmailNotifier.notify_digest(digest):
-        print("\\nEmail delivery failed. These issues were not marked as notified.")
+        print("\nEmail delivery failed. These issues were not marked as notified.")
         return 1
 
     tracked = 0
     for match in selected:
         if tracker.track_issue(convert_to_issue(match)):
             tracked += 1
-    print(f"\\nDigest sent successfully. {tracked} new issues saved to the tracker.")
+    print(f"\nDigest sent successfully. {tracked} new issues saved to the tracker.")
     return 0
 
 
